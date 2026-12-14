@@ -102,9 +102,21 @@ local orbs={
   ["ForbiddenMagic:EldrichOrb"]=true,
   ["Avaritia:Orb_Armok"]=true,
 }
+local function identify(x)
+  if x and x.name then return assert(canonical(x.name..":"..string.format("%d",x.damage or 0)),x.name),x end
+end
 local function get(s,i)
-  local x=tr.getStackInSlot(s,i or 1)
-  if x then return assert(canonical(x.name..":"..string.format("%d",x.damage or 0)),x.name),x end
+  return identify(tr.getStackInSlot(s,i or 1))
+end
+local bulk=tr.getAllStacks~=nil
+local function snapshot(slots)
+  if bulk then
+    local ok,data=pcall(function() return tr.getAllStacks(I).getAll() end)
+    if ok and type(data)=="table" and data[0]==nil and #data==slots then
+      return data
+    end
+    bulk=false
+  end
 end
 local function move(a,b,i,j)
   if j then return tr.transferItem(a,b,1,i or 1,j)==1 end
@@ -222,11 +234,13 @@ local function step()
   end
   if id and not orbs[x.name] then return "Неизвестный предмет в алтаре "..id end
   local slots=assert(size(I))
+  local stacks=snapshot(slots)
   local waiting,chosen,first
   local seen={}
   for offset=0,slots-1 do
     local i=(cursor+offset-1)%slots+1
-    local key,stack=get(I,i)
+    local key,stack
+    if stacks then key,stack=identify(stacks[i]) else key,stack=get(I,i) end
     local r=recipes[key]
     if r then
       waiting=waiting or r.lp
@@ -297,6 +311,7 @@ local function attempt(fn,arg)
   local ok,err=pcall(fn,arg)
   if not ok then msg=tostring(err):gsub("^.-:%d+: ","") end
 end
+local typingUntil=0
 local function handle(e,x,y)
   if e=="touch" then
     if y==16 and pending then
@@ -318,8 +333,9 @@ local function handle(e,x,y)
       nextScan=0
       msg="Запись отменена. Предмет оставлен в бочке"
     elseif y==28 or y==156 then attempt(confirm)
-    elseif y==14 then pending.lp=pending.lp:sub(1,-2) msg=""
+    elseif y==14 then typingUntil=clock()+2 pending.lp=pending.lp:sub(1,-2) msg=""
     elseif x>=48 and x<=57 and #pending.lp<10 then
+      typingUntil=clock()+2
       pending.lp=pending.lp..string.char(x)
       msg=""
     end
@@ -337,25 +353,37 @@ local function run()
   local tick,refresh,checkFile=0,0,clock()+5
   while not done do
     local t=clock()
-    if not job and t>=checkFile then
+    local typing=pending and t<typingUntil
+    if not job and not typing and t>=checkFile then
       checkFile=t+5
       attempt(reload,false)
     end
-    if t>=refresh then
+    if not typing and t>=refresh then
       local tank=tr.getFluidInTank(A,1)
       assert(tank,"Проверьте алтарь")
       lp,cap=math.floor(tank.amount or 0),math.floor(tank.capacity or 0)
       refresh=t+1
     end
-    if t>=tick and (job or t>=nextScan) then
-      nextScan=t+1
+    if t>=tick and (job or (not typing and t>=nextScan)) then
+      nextScan=-1
       status=step()
       tick=t+poll
+      if nextScan==-1 then nextScan=clock()+1 end
       if not job then refresh=0 end
     end
     draw()
-    local e,_,x,y=ev.pull(math.max(0.01,math.min(0.15,(job and tick or math.max(nextScan,tick))-clock()+0.001)))
-    if e=="touch" or e=="key_down" then handle(e,x,y) end
+    local deadline=job and tick or math.max(nextScan,tick,typing and typingUntil or 0)
+    local wait=math.max(0.01,math.min(0.15,deadline-clock()+0.001))
+    for k=1,24 do
+      local e,_,x,y=ev.pull(wait)
+      if not e then break end
+      if e=="touch" or e=="key_down" then
+        local editing=pending
+        handle(e,x,y)
+        if done or pending~=editing then break end
+      end
+      wait=0
+    end
   end
 end
 local ok,err=pcall(run)

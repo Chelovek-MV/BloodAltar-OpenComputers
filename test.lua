@@ -3,7 +3,14 @@ local files={["recipes.cfg"]="dreamcraft:item.ArcaneSlate:0;test:done;5\n",["set
 local function item(n) return {name="test:"..n,damage=0,label=n} end
 local orb={name="AWWayofTime:weakBloodOrb",damage=0}
 local inv={[1]={[26]=item("raw"),[27]=item("done")},[2]={[1]=orb},[3]={{name="dreamcraft:ArcaneSlate",damage=0}},[4]={}}
+local scans=0
 local tr={}
+function tr.getAllStacks(i)
+  scans=scans+1
+  local a={}
+  for j=1,27 do a[j]=inv[i][j] or {} end
+  return {getAll=function() return a end}
+end
 function tr.getInventoryName(i)
   return ({"etfuturum:barrel","tile.bloodAltar","etfuturum:barrel","tile.BlockInterface"})[i]
 end
@@ -24,7 +31,13 @@ local fs={path=noop,concat=function(_,n) return n end,exists=function(n) return 
   remove=function(n) files[n]=nil return true end}
 local t=0
 local before
-local function pull()
+local savedScans
+local queue={}
+local function pull(wait)
+  if wait==0 then
+    if #queue>0 then return "key_down","",table.remove(queue,1),11 end
+    return
+  end
   t=t+1
   if t==1 then
     assert(inv[1][1]==orb)
@@ -53,12 +66,15 @@ local function pull()
   elseif t==11 then
     return "key_down","",13,28
   elseif t==12 then
+    savedScans=scans
+    queue={48,48}
     assert(files["recipes.cfg"]==before)
     return "key_down","",56,9
   elseif t==13 then
+    assert(scans==savedScans and scans>0)
     return "key_down","",13,28
   elseif t==15 then
-    assert(files["recipes.cfg"]==before.."test:new;8\n")
+    assert(files["recipes.cfg"]==before.."test:new;800\n")
     assert(files["recipes.cfg.bak"]==before)
     assert(inv[2][1].name=="test:new")
     inv[4][1]=nil
@@ -66,14 +82,14 @@ local function pull()
     inv[2][1].damage=3
     inv[3][1]=item("new")
   elseif t==16 then
-    assert(files["recipes.cfg"]==before.."test:new;test:result:3;8\n")
-    assert(files["recipes.cfg.bak"]==before.."test:new;8\n")
+    assert(files["recipes.cfg"]==before.."test:new;test:result:3;800\n")
+    assert(files["recipes.cfg.bak"]==before.."test:new;800\n")
     inv[4][1]=nil
   elseif t==17 then
     assert(shown:find("test:result:3",1,true))
     inv[2][1]=item("other")
   elseif t==18 then
-    assert(files["recipes.cfg"]==before.."test:new;test:result:3;8\n")
+    assert(files["recipes.cfg"]==before.."test:new;test:result:3;800\n")
     files["recipes.cfg"]="# keep\ntest:star:0;*;5\n"
     inv[4][1]=nil
     inv[3][1]=item("star")
