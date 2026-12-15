@@ -28,6 +28,8 @@ recover("state.cfg")
 local cfg={}
 for k,v in read("settings.cfg"):gmatch("(%w+)%s*=%s*([%w.]+)") do cfg[k]=v end
 local timeout,poll=tonumber(cfg.timeout),tonumber(cfg.poll)
+local batch=tonumber(cfg.batch or "64")
+assert(batch and batch>=1 and batch<=64 and batch==math.floor(batch),"batch 1..64")
 assert(timeout>0 and poll>=0.05)
 local function canonical(id)
   if not id then return nil end
@@ -123,18 +125,21 @@ local function move(a,b,i,j)
   return tr.transferItem(a,b,1,i or 1)==1
 end
 local job,status,msg,last=nil,"Запуск","",""
-local function state(a,b)
-  save("state.cfg",a and (a..";"..b.."\n") or "idle\n")
-  job=a and {id=a,out=b,start=clock()} or nil
+local function state(a,b,n)
+  n=n or 1
+  save("state.cfg",a and (a..";"..b..";"..n.."\n") or "idle\n")
+  job=a and {id=a,out=b,n=n,start=clock()} or nil
 end
 if fs.exists(path("state.cfg")) then
   local s=read("state.cfg")
   if s~="idle\n" then
-    local a,b=s:match("^([^;]+);([^;\n]+)\n$")
+    local a,b,n=s:match("^([^;]+);([^;\n]+);(%d+)\n$")
+    if not a then a,b=s:match("^([^;]+);([^;\n]+)\n$") end
+    n=tonumber(n) or 1
     a=canonical(a)
     b=b=="*" and "*" or canonical(b)
     assert(a and b,"Поврежден state.cfg")
-    job={id=a,out=b,start=clock()}
+    job={id=a,out=b,n=n,start=clock()}
   end
 end
 local function log(s)
@@ -175,9 +180,14 @@ local function display(key)
   local short=key:gsub(":0$","")
   return labels[key] and (labels[key].." ("..short..")") or short
 end
+local limits={}
+local function quantity(r,x,available)
+  if r.out=="*" or orbs[r.out:match("^(.*):%d+$")] then return 1 end
+  return math.min(batch,x.size or 1,x.maxSize or 1,limits[r.out] or 64,math.floor(available/r.lp))
+end
 local function crafting()
   if job.out=="*" then return "Определяю результат для "..display(job.id) end
-  return "Крафт "..display(job.out)
+  return "Крафт x"..job.n.."    "..display(job.out)
 end
 local function learn(key,out)
   local old=read("recipes.cfg")
@@ -206,18 +216,23 @@ local function step()
       assert(size(A),"Нет алтаря")
       log("Пустой алтарь "..job.id)
       state()
-    elseif id~=job.id or clock()-job.start>=timeout then
+    elseif id~=job.id or clock()-job.start>=timeout*job.n then
       if orbs[x.name] and id~=job.out and job.out~="*" then return "Проверьте сферу в алтаре" end
       if id~=job.id then
         job.observed=job.observed or id
         if id~=job.observed then job.changed=true end
       end
-      if not move(A,B) then return "МЭ-интерфейс не принимает предмет" end
+      local remaining=x.size or 1
+      local moved=tr.transferItem(A,B,remaining,1) or 0
+      if moved<remaining then
+        return "Выгрузка    Осталось "..(remaining-moved).." шт."
+      end
       if id==job.id then log("Тайм-аут "..id)
       elseif job.out~="*" and job.out~=id then log("Получен "..id.." вместо "..job.out)
       else
+        limits[id]=x.maxSize or 1
         labels[id]=x.label
-        previous=display(id)
+        previous="x"..job.n.."    "..display(id)
         if job.out=="*" then
           if job.changed then
             log("Результат изменился при выгрузке, запись пропущена")
@@ -264,11 +279,20 @@ local function step()
       nextScan=0
       return "Сфера убрана"
     end
-    state(chosen.key,chosen.out)
-    if get(I,chosen.slot)~=chosen.key or get(A) or not move(I,A,chosen.slot,1) then
+    local key,stack=get(I,chosen.slot)
+    if key~=chosen.key or get(A) then return "Проверка очереди" end
+    local tank=tr.getFluidInTank(A,1)
+    local r=recipes[key]
+    if not tank or (tank.amount or 0)<r.lp then return "Ожидание крови" end
+    local n=quantity(r,stack,tank.amount)
+    if n<1 then return "Проверка очереди" end
+    state(key,chosen.out,n)
+    local moved=tr.transferItem(I,A,n,chosen.slot,1) or 0
+    if moved==0 then
       state()
       return "Не удалось загрузить алтарь"
     end
+    if moved~=n then state(key,chosen.out,moved) end
     cursor=chosen.slot%slots+1
     return crafting()
   end

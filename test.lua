@@ -111,4 +111,38 @@ local env=setmetatable({require=function(n) return assert(mods[n],n) end,io={ope
 end}},{__index=_G})
 assert(loadfile("altar.lua","t",env))()
 assert(t==20)
+t=0
+files["recipes.cfg"]="test:raw;test:done;2000\n"
+files["state.cfg"]="idle\n"
+inv[2],inv[3],inv[4]={},{{name="test:raw",size=64,maxSize=64}},{}
+local total=0
+function tr.transferItem(a,b,n,i,j)
+  if a==3 then
+    assert(b==2 and n==2)
+    inv[3][1].size=64-n
+    inv[2][1]={name="test:raw",size=n,maxSize=64}
+    return n
+  end
+  assert(a==2 and b==4 and n==2-total)
+  total=total+1
+  inv[2][1].size=2-total
+  if total==2 then inv[2][1]=nil end
+  return 1
+end
+mods.event.pull=function(wait)
+  if wait==0 then return end
+  t=t+1
+  if t==1 then
+    assert(inv[3][1].size==62 and inv[2][1].size==2)
+    inv[2][1].name="test:done"
+  elseif t==2 then
+    assert(total==1 and files["state.cfg"]~="idle\n")
+  elseif t==3 then
+    assert(total==2 and files["state.cfg"]=="idle\n")
+    return "key_down","",113,16
+  end
+  assert(t<4)
+end
+assert(loadfile("altar.lua","t",env))()
+assert(t==3)
 print("OK")
